@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>لعبة مسار إياد - التحدي المستحيل</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #0f172a;
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        h1 {
+            margin: 5px 0;
+            color: #38bdf8;
+            font-size: 1.8rem;
+            text-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+        }
+
+        #stage-info {
+            font-size: 1.3rem;
+            font-weight: bold;
+            color: #f43f5e;
+            margin-bottom: 5px;
+        }
+
+        /* رسالة إياد الأسطورية للمرحلة الرابعة */
+        #iyad-alert {
+            display: none;
+            font-size: 3rem;
+            font-weight: 900;
+            color: #ff2222;
+            text-shadow: 0 0 20px #ff0000, 0 0 40px #ff0000;
+            margin: 10px 0;
+            animation: danger-pulse 0.8s infinite alternate;
+            text-align: center;
+        }
+
+        @keyframes danger-pulse {
+            from { transform: scale(0.95); filter: drop-shadow(0 0 5px red); }
+            to { transform: scale(1.05); filter: drop-shadow(0 0 25px red); }
+        }
+
+        /* حاوية اللعبة والرسم */
+        #canvas-container {
+            position: relative;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.7);
+            border-radius: 12px;
+            border: 4px solid #334155;
+            background: #1e293b;
+        }
+
+        canvas {
+            display: block;
+            border-radius: 8px;
+            cursor: crosshair;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: flex;
+            gap: 15px;
+        }
+
+        .btn {
+            background-color: #0284c7;
+            color: white;
+            border: none;
+            padding: 10px 25px;
+            font-size: 1rem;
+            font-weight: bold;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn:hover {
+            background-color: #0369a1;
+            transform: translateY(-2px);
+        }
+
+        .btn-reset {
+            background-color: #e11d48;
+        }
+        .btn-reset:hover {
+            background-color: #be123c;
+        }
+
+        #instructions {
+            margin-top: 10px;
+            color: #94a3b8;
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="stage-info">المرحلة: 1</div>
+    <h1 id="game-title">لعبة المسار السحري</h1>
+    
+    <div id="iyad-alert">ادرس يا اياد !!! 🔥📚</div>
+
+    <div id="canvas-container">
+        <canvas id="gameCanvas" width="800" height="450"></canvas>
+    </div>
+
+    <div class="controls">
+        <button class="btn btn-reset" id="clear-btn">إعادة المحاولة</button>
+        <button class="btn" id="skip-info-btn" style="background:#475569;">كيف ألعب؟</button>
+    </div>
+
+    <div id="instructions">اضغط بالماوس أو اصبعك وارسم خطاً في الهواء لتمشي عليه الشخصية وتصل للباب الأخضر!</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const stageInfo = document.getElementById('stage-info');
+        const iyadAlert = document.getElementById('iyad-alert');
+        const gameTitle = document.getElementById('game-title');
+        const clearBtn = document.getElementById('clear-btn');
+
+        // إعدادات اللعبة والمراحل
+        let currentStage = 1;
+        let isDrawing = false;
+        let lines = []; // الخطوط المرسومة
+        let currentLine = [];
+        let gameLoopId;
+
+        // 🖼️ تعديل صورة صاحبك هون:
+        // حط رابط صورة صاحبك المقصوصة (رأسه فقط) مكان الرابط اللي تحت بين علامات الاقتباس.
+        // إذا تركتها الفاضية، اللعبة تلقائياً رح تحط شكل كرتوني مضحك مكانه!
+        const friendPhotoUrl = ""; 
+
+        const friendImg = new Image();
+        if(friendPhotoUrl !== "") {
+            friendImg.src = friendPhotoUrl;
+        }
+
+        // فيزياء الشخصية
+        let player = {
+            x: 50,
+            y: 100,
+            radius: 18,
+            vx: 2,         // السرعة الأفقية الأساسية
+            vy: 0,         // السرعة العمودية
+            gravity: 0.25,  // الجاذبية
+            isOnGround: false
+        };
+
+        // الباب (الهدف)
+        let goal = { x: 730, y: 350, width: 40, height: 60 };
+
+        // العقبات (تتغير حسب المرحلة)
+        let obstacles = [];
+
+        // إنشاء وتوزيع العقبات بناءً على صعوبة المرحلة
+        function generateStage() {
+            lines = [];
+            player.x = 50;
+            player.y = 80;
+            player.vx = 2 + (currentStage * 0.4); // زيادة السرعة التلقائية كل لفل
+            player.vy = 0;
+            
+            stageInfo.innerText = `المرحلة: ${currentStage}`;
+
+            // التحكم بظهور مفاجأة المرحلة 4
+            if (currentStage >= 4) {
+                iyadAlert.style.display = "block";
+                gameTitle.style.display = "none";
+                document.body.style.backgroundColor = "#2d0505"; // تلوين الخلفية بالأحمر الغامق لزيادة الرعب والصعوبة
+            } else {
+                iyadAlert.style.display = "none";
+                gameTitle.style.display = "block";
+                document.body.style.backgroundColor = "#0f172a";
+            }
+
+            obstacles = [];
+
+            // تصميم مستويات الصعوبة (تزيد بجنون)
+            if (currentStage === 1) {
+                // عقبة واحدة بسيطة بالمنتصف
+                obstacles.push({ x: 350, y: 250, w: 100, h: 200, type: 'static' });
+            } 
+            else if (currentStage === 2) {
+                // عقبتين فوق وتحت (ممر ضيق)
+                obstacles.push({ x: 300, y: 200, w: 50, h: 250, type: 'static' });
+                obstacles.push({ x: 500, y: 0, w: 60, h: 200, type: 'static' });
+            } 
+            else if (currentStage === 3) {
+                // عقبات منشارية وممرات صعبة
+                obstacles.push({ x: 250, y: 250, w: 40, h: 200, type: 'static' });
+                obstacles.push({ x: 450, y: 0, w: 40, h: 230, type: 'static' });
+                obstacles.push({ x: 600, y: 200, w: 40, h: 250, type: 'static' });
+            } 
+            else { 
+                // المرحلة 4 وما فوق: صعوبة تعجيزية ومستحيلة! عقبات متحركة وجدران عملاقة
+                let speedMultiplier = currentStage * 0.5;
+                obstacles.push({ x: 200, y: 150, w: 40, h: 300, type: 'moving', minY: 100, maxY: 350, dir: 1, speed: 2 * speedMultiplier });
+                obstacles.push({ x: 400, y: 0, w: 50, h: 280, type: 'moving', minY: -50, maxY: 150, dir: -1, speed: 3 * speedMultiplier });
+                obstacles.push({ x: 600, y: 200, w: 40, h: 250, type: 'static' });
+                
+                // إضافة خط أحمر ليزر قاتل بالأسفل في المراحل المتقدمة
+                obstacles.push({ x: 0, y: 435, w: 800, h: 15, type: 'laser' });
+            }
+        }
+
+        // إلتقاط أحداث الرسم (ماوس ولمس)
+        canvas.addEventListener('mousedown', (e) => { isDrawing = true; currentLine = []; addPoint(e); });
+        canvas.addEventListener('mousemove', (e) => { if (!isDrawing) return; addPoint(e); });
+        window.addEventListener('mouseup', () => { if (isDrawing) { lines.push(currentLine); isDrawing = false; } });
+
+        canvas.addEventListener('touchstart', (e) => { isDrawing = true; currentLine = []; addPoint(e.touches[0]); e.preventDefault(); });
+        canvas.addEventListener('touchmove', (e) => { if (!isDrawing) return; addPoint(e.touches[0]); e.preventDefault(); });
+        canvas.addEventListener('touchend', () => { isDrawing = false; lines.push(currentLine); });
+
+        function addPoint(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            currentLine.push({ x, y });
+        }
+
+        clearBtn.addEventListener('click', () => { generateStage(); });
+
+        // تحديث حركة اللعبة والفيزياء
+        function update() {
+            // تطبيق الجاذبية على الشخصية بالهواء
+            player.vy += player.gravity;
+            player.x += player.vx;
+            player.y += player.vy;
+
+            // تحديث العقبات المتحركة (مرحلة إياد الصعبة)
+            obstacles.forEach(obs => {
+                if(obs.type === 'moving') {
+                    obs.y += obs.speed * obs.dir;
+                    if(obs.y > obs.maxY || obs.y < obs.minY) obs.dir *= -1; // اعكس الاتجاه
+                }
+            });
+
+            // الاصطدام بالخطوط المرسومة سحرياً
+            player.isOnGround = false;
+            let allLines = [...lines, currentLine];
+
+            allLines.forEach(line => {
+                for (let i = 0; i < line.length - 1; i++) {
+                    let p1 = line[i];
+                    let p2 = line[i+1];
+
+                    // حساب المسافة بين مركز الشخصية والخط المار
+                    let A = player.x - p1.x;
+                    let B = player.y - p1.y;
+                    let C = p2.x - p1.x;
+                    let D = p2.y - p1.y;
+
+                    let dot = A * C + B * D;
+                    let lenSq = C * C + D * D;
+                    let param = -1;
+                    if (lenSq !== 0) param = dot / lenSq;
+
+                    let xx, yy;
+                    if (param < 0) { xx = p1.x; yy = p1.y; }
+                    else if (param > 1) { xx = p2.x; yy = p2.y; }
+                    else { xx = p1.x + param * C; yy = p1.y + param * D; }
+
+                    let dx = player.x - xx;
+                    let dy = player.y - yy;
+                    let distance = Math.sqrt(dx * dx + dy * dy);
+
+                    if (distance < player.radius) {
+                        // إذا اصطدم بالخط، يرتد ويمشي فوقه
+                        player.y = yy - player.radius;
+                        player.vy = 0;
+                        player.isOnGround = true;
+                    }
+                }
+            });
+
+            // فحص الاصطدام بالعقبات (الموت والخسارة)
+            obstacles.forEach(obs => {
+                if (player.x + player.radius > obs.x && player.x - player.radius < obs.x + obs.w &&
+                    player.y + player.radius > obs.y && player.y - player.radius < obs.y + obs.h) {
+                    // الموت وإعادة اللفل فوراً
+                    generateStage();
+                }
+            });
+
+            // السقوط خارج حدود الشاشة يعني الموت
+            if (player.y > canvas.height + 50 || player.y < -50 || player.x > canvas.width) {
+                generateStage();
+            }
+
+            // الفوز والوصول للباب بنجاح
+            if (player.x > goal.x && player.x < goal.x + goal.width &&
+                player.y + player.radius > goal.y && player.y - player.radius < goal.y + goal.height) {
+                currentStage++;
+                alert(`كفووو! تغلبت على المرحلة وحصلت على لفل صعوبة أعلى!`);
+                generateStage();
+            }
+        }
+
+        // رسم كل عناصر اللعبة داخل الكانفاس
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // رسم الباب الأخضر المضيء
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(goal.x, goal.y, goal.width, goal.height);
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#10b981';
+            // مقبض الباب
+            ctx.fillStyle = '#fbbf24';
+            ctx.beginPath(); ctx.arc(goal.x + 10, goal.y + 30, 4, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0; // إلغاء التوهج للقطع الباقية
+
+            // رسم العقبات القاتلة
+            obstacles.forEach(obs => {
+                if(obs.type === 'laser') {
+                    ctx.fillStyle = '#ff0033';
+                    ctx.shadowBlur = 20; ctx.shadowColor = 'red';
+                } else {
+                    ctx.fillStyle = '#475569';
+                }
+                ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+                ctx.shadowBlur = 0;
+            });
+
+            // رسم الخطوط المرسومة باليد باللون النيون الأزرق
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            lines.forEach(line => {
+                if (line.length < 2) return;
+                ctx.beginPath();
+                ctx.moveTo(line[0].x, line[0].y);
+                for(let i=1; i<line.length; i++) ctx.lineTo(line[i].x, line[i].y);
+                ctx.stroke();
+            });
+
+            if (currentLine.length > 1) {
+                ctx.beginPath();
+                ctx.moveTo(currentLine[0].x, currentLine[0].y);
+                for(let i=1; i<currentLine.length; i++) ctx.lineTo(currentLine[i].x, currentLine[i].y);
+                ctx.stroke();
+            }
+
+            // رسم الشخصية (رأس إياد أو الوجه الكرتوني البديل)
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.clip();
+
+            if (friendPhotoUrl !== "" && friendImg.complete) {
+                // إذا حطيت رابط صورة صاحبك، اللعبة بترسم وجهه هون بالدائرة تلقائياً
+                ctx.drawImage(friendImg, player.x - player.radius, player.y - player.radius, player.radius * 2, player.radius * 2);
+            } else {
+                // الوجه البديل المضحك لو الصورة مش موجودة
+                ctx.fillStyle = '#fbbf24';
+                ctx.fillRect(player.x - player.radius, player.y - player.radius, player.radius*2, player.radius*2);
+                // ملامح مضحكة
+                ctx.fillStyle = '#000';
+                ctx.font = "bold 14px Arial";
+                ctx.fillText("😎", player.x - 9, player.y + 5);
+            }
+            ctx.restore();
+            // رسم جسم برتقالي خفيف جداً للشخصية بالأسفل
+            ctx.fillStyle = '#f97316';
+            ctx.beginPath(); ctx.arc(player.x, player.y + player.radius, 6, 0, Math.PI*2); ctx.fill();
+        }
+
+        // دورة اللعبة المستمرة
+        function gameLoop() {
+            update();
+            draw();
+            gameLoopId = requestAnimationFrame(gameLoop);
+        }
+
+        // تشغيل البداية
+        generateStage();
+        gameLoop();
+    </script>
+</body>
+</html>
